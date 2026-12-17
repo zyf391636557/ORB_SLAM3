@@ -138,14 +138,48 @@ endif()
 
 # Build examples
 
+add_library(disable_xshm SHARED Examples/Calibration/disable_xshm.c)
+set_target_properties(disable_xshm PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/lib)
+
+if(realsense2_FOUND)
+    add_executable(test_realsense405_depth
+            Examples/Calibration/test_realsense405_depth.cc)
+    target_include_directories(test_realsense405_depth PRIVATE ${realsense2_INCLUDE_DIR})
+    target_link_libraries(test_realsense405_depth ${realsense2_LIBRARY} ${OpenCV_LIBS})
+    set_target_properties(test_realsense405_depth PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/Examples/Calibration)
+
+    add_executable(capture_realsense405_sdk
+            Examples/Calibration/capture_realsense405_sdk.cc)
+    target_include_directories(capture_realsense405_sdk PRIVATE ${realsense2_INCLUDE_DIR})
+    target_link_libraries(capture_realsense405_sdk ${realsense2_LIBRARY} ${OpenCV_LIBS})
+    set_target_properties(capture_realsense405_sdk PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/Examples/Calibration)
+endif()
+
+add_executable(verify_vocabulary_binary Vocabulary/verify_vocabulary_binary.cc)
+target_link_libraries(verify_vocabulary_binary
+        ${PROJECT_SOURCE_DIR}/Thirdparty/DBoW2/lib/libDBoW2.so
+        ${OpenCV_LIBS})
+set_target_properties(verify_vocabulary_binary PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/Vocabulary)
+
 # RGB-D examples
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/Examples/RGB-D)
+
+add_executable(test_dense_voxel_map Examples/RGB-D/test_dense_voxel_map.cc)
+target_link_libraries(test_dense_voxel_map ${OpenCV_LIBS})
 
 add_executable(rgbd_tum
         Examples/RGB-D/rgbd_tum.cc)
 target_link_libraries(rgbd_tum ${PROJECT_NAME})
 
 if(realsense2_FOUND)
+        add_executable(rgbd_realsense405 Examples/RGB-D/rgbd_realsense405.cc)
+        target_include_directories(rgbd_realsense405 PRIVATE ${realsense2_INCLUDE_DIR})
+        target_link_libraries(rgbd_realsense405 ${PROJECT_NAME} ${realsense2_LIBRARY})
+
     add_executable(rgbd_realsense_D435i
             Examples/RGB-D/rgbd_realsense_D435i.cc)
     target_link_libraries(rgbd_realsense_D435i ${PROJECT_NAME})
@@ -192,6 +226,14 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/Examples/Monocular)
 add_executable(mono_tum
         Examples/Monocular/mono_tum.cc)
 target_link_libraries(mono_tum ${PROJECT_NAME})
+
+add_executable(mono_usb
+        Examples/Monocular/mono_usb.cc)
+target_link_libraries(mono_usb ${PROJECT_NAME})
+
+add_executable(mono_realsense405_color
+        Examples/Monocular/mono_realsense405_color.cc)
+target_link_libraries(mono_realsense405_color ${PROJECT_NAME})
 
 add_executable(mono_kitti
         Examples/Monocular/mono_kitti.cc)

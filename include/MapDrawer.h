@@ -44,6 +44,10 @@ public:
     Atlas* mpAtlas;
 
     void DrawMapPoints();
+    // Display a filtered RGB-D snapshot in world coordinates alongside sparse MapPoints.
+    void SetDepthPointCloud(const std::vector<Eigen::Vector3f> &positions,
+                            const std::vector<cv::Vec3b> &colors);
+    void DrawDepthPointCloud();
     void DrawKeyFrames(const bool bDrawKF, const bool bDrawGraph, const bool bDrawInertialGraph, const bool bDrawOptLba);
     void DrawCurrentCamera(pangolin::OpenGlMatrix &Twc);
     void SetCurrentCameraPose(const Sophus::SE3f &Tcw);
@@ -64,6 +68,10 @@ private:
     Sophus::SE3f mCameraPose;
 
     std::mutex mMutexCamera;
+
+    std::vector<Eigen::Vector3f> mDepthPositions;
+    std::vector<cv::Vec3b> mDepthColors;
+    std::mutex mMutexDepthCloud;
 
     float mfFrameColors[6][3] = {{0.0f, 0.0f, 1.0f},
                                 {0.8f, 0.4f, 1.0f},

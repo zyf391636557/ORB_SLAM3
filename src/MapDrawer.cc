@@ -132,6 +132,30 @@ bool MapDrawer::ParseViewerParamFile(cv::FileStorage &fSettings)
     return !b_miss_params;
 }
 
+void MapDrawer::SetDepthPointCloud(const std::vector<Eigen::Vector3f> &positions,
+                                   const std::vector<cv::Vec3b> &colors)
+{
+    if(positions.size() != colors.size()) return;
+    std::lock_guard<std::mutex> lock(mMutexDepthCloud);
+    mDepthPositions = positions;
+    mDepthColors = colors;
+}
+
+void MapDrawer::DrawDepthPointCloud()
+{
+    std::lock_guard<std::mutex> lock(mMutexDepthCloud);
+    glPointSize(1.5f);
+    glBegin(GL_POINTS);
+    for(size_t i = 0; i < mDepthPositions.size(); ++i)
+    {
+        const cv::Vec3b &bgr = mDepthColors[i];
+        glColor3ub(bgr[2], bgr[1], bgr[0]);
+        const Eigen::Vector3f &point = mDepthPositions[i];
+        glVertex3f(point.x(), point.y(), point.z());
+    }
+    glEnd();
+}
+
 void MapDrawer::DrawMapPoints()
 {
     Map* pActiveMap = mpAtlas->GetCurrentMap();

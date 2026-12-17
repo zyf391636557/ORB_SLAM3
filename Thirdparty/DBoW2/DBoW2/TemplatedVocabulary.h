@@ -24,6 +24,9 @@
 #include <fstream>
 #include <string>
 #include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <cmath>
 #include <opencv2/core/core.hpp>
 #include <limits>
 
@@ -239,6 +242,9 @@ public:
    * @param filename
    */
   bool loadFromTextFile(const std::string &filename);
+
+  /** Loads the versioned ORB3VOC1 little-endian vocabulary format. */
+  bool loadFromBinaryFile(const std::string &filename);
 
   /**
    * Saves the vocabulary into a text file
@@ -1330,6 +1336,115 @@ int TemplatedVocabulary<TDescriptor,F>::stopWords(double minWeight)
     }
   }
   return c;
+}
+
+// --------------------------------------------------------------------------
+
+template<class TDescriptor, class F>
+bool TemplatedVocabulary<TDescriptor,F>::loadFromBinaryFile(const std::string &filename)
+{
+  std::ifstream f(filename.c_str(), std::ios::binary);
+  if(!f) return false;
+
+  auto readBytes = [&f](void *data, size_t length) -> bool {
+    return static_cast<bool>(f.read(static_cast<char*>(data), length));
+  };
+  auto read32 = [&readBytes](uint32_t &value) -> bool {
+    unsigned char bytes[4];
+    if(!readBytes(bytes, sizeof(bytes))) return false;
+    value = uint32_t(bytes[0]) | (uint32_t(bytes[1]) << 8) |
+        (uint32_t(bytes[2]) << 16) | (uint32_t(bytes[3]) << 24);
+    return true;
+  };
+  auto read64 = [&readBytes](uint64_t &value) -> bool {
+    unsigned char bytes[8];
+    if(!readBytes(bytes, sizeof(bytes))) return false;
+    value = 0;
+    for(int i = 0; i < 8; ++i) value |= uint64_t(bytes[i]) << (8 * i);
+    return true;
+  };
+
+  char magic[8];
+  uint32_t k, levels, scoring, weighting, count;
+  if(!readBytes(magic, sizeof(magic)) || std::memcmp(magic, "ORB3VOC1", 8) != 0 ||
+     !read32(k) || !read32(levels) || !read32(scoring) ||
+     !read32(weighting) || !read32(count) ||
+     k < 2 || k > 20 || levels < 1 || levels > 10 ||
+     scoring > 5 || weighting > 3 || count == 0 || count > 2000000 || F::L != 32)
+    return false;
+
+    const std::streampos headerEnd = f.tellg();
+    f.seekg(0, std::ios::end);
+    const std::streampos fileEnd = f.tellg();
+    if(fileEnd - headerEnd != std::streamoff(count) * (4 + 1 + 32 + 8))
+      return false;
+    f.seekg(headerEnd);
+
+  m_nodes.clear();
+  m_words.clear();
+  m_k = static_cast<int>(k);
+  m_L = static_cast<int>(levels);
+  m_scoring = static_cast<ScoringType>(scoring);
+  m_weighting = static_cast<WeightingType>(weighting);
+  createScoringObject();
+  m_nodes.reserve(static_cast<size_t>(count) + 1);
+  m_nodes.resize(1);
+  m_nodes[0].id = 0;
+  std::vector<NodeId> wordNodes;
+  std::vector<unsigned char> leafFlags(static_cast<size_t>(count) + 1);
+  for(uint32_t i = 1; i <= count; ++i)
+  {
+    uint32_t parent;
+    unsigned char leaf, descriptor[32];
+    uint64_t weightBits;
+    if(!read32(parent) || !readBytes(&leaf, 1) ||
+       !readBytes(descriptor, sizeof(descriptor)) || !read64(weightBits) ||
+       parent >= i || leaf > 1)
+    {
+      m_nodes.clear();
+      m_words.clear();
+      return false;
+    }
+    double weight;
+    static_assert(sizeof(weight) == sizeof(weightBits), "Expected 64-bit double");
+    std::memcpy(&weight, &weightBits, sizeof(weight));
+    if(!std::isfinite(weight))
+    {
+      m_nodes.clear();
+      m_words.clear();
+      return false;
+    }
+    m_nodes.emplace_back(i);
+    Node &node = m_nodes.back();
+    node.parent = parent;
+    node.weight = weight;
+    node.descriptor.create(1, 32, CV_8U);
+    std::memcpy(node.descriptor.template ptr<unsigned char>(), descriptor, 32);
+    m_nodes[parent].children.push_back(i);
+    leafFlags[i] = leaf;
+    if(leaf)
+    {
+      node.word_id = wordNodes.size();
+      wordNodes.push_back(i);
+    }
+  }
+  char extra;
+  if(f.read(&extra, 1) || wordNodes.empty())
+  {
+    m_nodes.clear();
+    return false;
+  }
+  for(uint32_t i = 1; i <= count; ++i)
+  {
+    if(m_nodes[i].children.empty() != static_cast<bool>(leafFlags[i]))
+    {
+      m_nodes.clear();
+      return false;
+    }
+  }
+  m_words.reserve(wordNodes.size());
+  for(NodeId id : wordNodes) m_words.push_back(&m_nodes[id]);
+  return true;
 }
 
 // --------------------------------------------------------------------------

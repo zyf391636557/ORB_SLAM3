@@ -26,6 +26,7 @@
 #include<stdlib.h>
 #include<string>
 #include<thread>
+#include<unordered_map>
 #include<opencv2/core/core.hpp>
 
 #include "Tracking.h"
@@ -152,6 +153,21 @@ public:
     // See format details at: http://vision.in.tum.de/data/datasets/rgbd-dataset
     void SaveKeyFrameTrajectoryTUM(const string &filename);
 
+    // Enable per-point color sampling from input BGR frames before tracking.
+    // Call before TrackMonocular; disabled by default to avoid extra work.
+    void EnableSparsePointColors();
+
+    // Export optimized sparse MapPoints as PCD XYZ or packed RGB (only observed points).
+    // Call after Shutdown(); returns false when the map is empty or cannot be written.
+    bool SaveSparsePointCloudPCD(const string &filename, bool withColor = false);
+
+    // Current atlas map ID, used to reset accumulated RGB-D points on map changes.
+    unsigned long GetCurrentMapId();
+
+    // Update the viewer's current filtered RGB-D point snapshot (world XYZ, BGR).
+    void SetDepthPointCloud(const std::vector<Eigen::Vector3f> &positions,
+                            const std::vector<cv::Vec3b> &colors);
+
     void SaveTrajectoryEuRoC(const string &filename);
     void SaveKeyFrameTrajectoryEuRoC(const string &filename);
 
@@ -193,6 +209,14 @@ public:
 #endif
 
 private:
+
+    struct PointColor
+    {
+        unsigned long long r = 0, g = 0, b = 0, count = 0;
+    };
+    bool mbSampleSparsePointColors = false;
+    std::unordered_map<unsigned long, PointColor> mSparsePointColors;
+
 
     void SaveAtlas(int type);
     bool LoadAtlas(int type);

@@ -21,6 +21,12 @@
 #include "System.h"
 #include "Converter.h"
 #include <thread>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+#include <vector>
 #include <pangolin/pangolin.h>
 #include <iomanip>
 #include <openssl/md5.h>
@@ -35,6 +41,16 @@
 
 namespace ORB_SLAM3
 {
+
+namespace
+{
+bool LoadVocabulary(ORBVocabulary &vocabulary, const string &filename)
+{
+    if(filename.size() >= 4 && filename.compare(filename.size() - 4, 4, ".bin") == 0)
+        return vocabulary.loadFromBinaryFile(filename);
+    return vocabulary.loadFromTextFile(filename);
+}
+}
 
 Verbose::eLevel Verbose::th = Verbose::VERBOSITY_NORMAL;
 
@@ -115,7 +131,7 @@ System::System(const string &strVocFile, const string &strSettingsFile, const eS
         cout << endl << "Loading ORB Vocabulary. This could take a while..." << endl;
 
         mpVocabulary = new ORBVocabulary();
-        bool bVocLoad = mpVocabulary->loadFromTextFile(strVocFile);
+        bool bVocLoad = LoadVocabulary(*mpVocabulary, strVocFile);
         if(!bVocLoad)
         {
             cerr << "Wrong path to vocabulary. " << endl;
@@ -137,7 +153,7 @@ System::System(const string &strVocFile, const string &strSettingsFile, const eS
         cout << endl << "Loading ORB Vocabulary. This could take a while..." << endl;
 
         mpVocabulary = new ORBVocabulary();
-        bool bVocLoad = mpVocabulary->loadFromTextFile(strVocFile);
+        bool bVocLoad = LoadVocabulary(*mpVocabulary, strVocFile);
         if(!bVocLoad)
         {
             cerr << "Wrong path to vocabulary. " << endl;
@@ -393,6 +409,25 @@ Sophus::SE3f System::TrackRGBD(const cv::Mat &im, const cv::Mat &depthmap, const
     mTrackingState = mpTracker->mState;
     mTrackedMapPoints = mpTracker->mCurrentFrame.mvpMapPoints;
     mTrackedKeyPointsUn = mpTracker->mCurrentFrame.mvKeysUn;
+    if(mbSampleSparsePointColors && imToFeed.type() == CV_8UC3)
+    {
+        const std::vector<cv::KeyPoint> &rawKeys = mpTracker->mCurrentFrame.mvKeys;
+        const size_t count = std::min(rawKeys.size(), mTrackedMapPoints.size());
+        for(size_t i = 0; i < count; ++i)
+        {
+            MapPoint *point = mTrackedMapPoints[i];
+            if(!point || point->isBad() || point->Observations() < 1) continue;
+            const int x = cvRound(rawKeys[i].pt.x);
+            const int y = cvRound(rawKeys[i].pt.y);
+            if(x < 0 || y < 0 || x >= imToFeed.cols || y >= imToFeed.rows) continue;
+            const cv::Vec3b &bgr = imToFeed.at<cv::Vec3b>(y, x);
+            PointColor &color = mSparsePointColors[point->mnId];
+            color.b += bgr[0];
+            color.g += bgr[1];
+            color.r += bgr[2];
+            ++color.count;
+        }
+    }
     return Tcw;
 }
 
@@ -470,6 +505,27 @@ Sophus::SE3f System::TrackMonocular(const cv::Mat &im, const double &timestamp, 
     mTrackedMapPoints = mpTracker->mCurrentFrame.mvpMapPoints;
     mTrackedKeyPointsUn = mpTracker->mCurrentFrame.mvKeysUn;
 
+    // mvKeys indexes the original (distorted) camera frame, unlike mvKeysUn.
+    if(mbSampleSparsePointColors && imToFeed.type() == CV_8UC3)
+    {
+        const std::vector<cv::KeyPoint> &rawKeys = mpTracker->mCurrentFrame.mvKeys;
+        const size_t count = std::min(rawKeys.size(), mTrackedMapPoints.size());
+        for(size_t i = 0; i < count; ++i)
+        {
+            MapPoint *point = mTrackedMapPoints[i];
+            if(!point || point->isBad() || point->Observations() < 1) continue;
+            const int x = cvRound(rawKeys[i].pt.x);
+            const int y = cvRound(rawKeys[i].pt.y);
+            if(x < 0 || y < 0 || x >= imToFeed.cols || y >= imToFeed.rows) continue;
+            const cv::Vec3b &bgr = imToFeed.at<cv::Vec3b>(y, x);
+            PointColor &color = mSparsePointColors[point->mnId];
+            color.b += bgr[0];
+            color.g += bgr[1];
+            color.r += bgr[2];
+            ++color.count;
+        }
+    }
+
     return Tcw;
 }
 
@@ -523,12 +579,17 @@ void System::Shutdown()
 
     mpLocalMapper->RequestFinish();
     mpLoopCloser->RequestFinish();
-    /*if(mpViewer)
+    if(mpViewer)
     {
         mpViewer->RequestFinish();
-        while(!mpViewer->isFinished())
-            usleep(5000);
-    }*/
+        // Shutdown can also be triggered from the viewer's Stop menu.
+        if(mptViewer && std::this_thread::get_id() != mptViewer->get_id())
+        {
+            while(!mpViewer->isFinished())
+                usleep(5000);
+            if(mptViewer->joinable()) mptViewer->join();
+        }
+    }
 
     // Wait until all thread have effectively stopped
     /*while(!mpLocalMapper->isFinished() || !mpLoopCloser->isFinished() || mpLoopCloser->isRunningGBA())
@@ -564,6 +625,105 @@ void System::Shutdown()
 bool System::isShutDown() {
     unique_lock<mutex> lock(mMutexReset);
     return mbShutDown;
+}
+
+void System::EnableSparsePointColors()
+{
+    mbSampleSparsePointColors = true;
+}
+
+void System::SetDepthPointCloud(const std::vector<Eigen::Vector3f> &positions,
+                                const std::vector<cv::Vec3b> &colors)
+{
+    if(mpViewer && mpMapDrawer)
+        mpMapDrawer->SetDepthPointCloud(positions, colors);
+}
+
+unsigned long System::GetCurrentMapId()
+{
+    return mpAtlas->GetCurrentMap()->GetId();
+}
+
+bool System::SaveSparsePointCloudPCD(const string &filename, bool withColor)
+{
+    if(!isShutDown())
+    {
+        cerr << "Shut down SLAM before exporting the sparse point cloud." << endl;
+        return false;
+    }
+
+    // System::Shutdown() requests a stop but does not wait for the mapping threads.
+    // Wait before reading MapPoint pointers, which may be deleted during optimization.
+    while(!mpLocalMapper->isFinished() || !mpLoopCloser->isFinished() ||
+          mpLoopCloser->isRunningGBA())
+        usleep(5000);
+
+    const std::vector<MapPoint*> mapPoints = mpAtlas->GetAllMapPoints();
+    struct ExportPoint
+    {
+        Eigen::Vector3f position;
+        uint32_t rgb;
+    };
+    std::vector<ExportPoint> points;
+    points.reserve(mapPoints.size());
+    for(MapPoint *point : mapPoints)
+    {
+        if(!point || point->isBad()) continue;
+        const Eigen::Vector3f position = point->GetWorldPos();
+        if(!position.allFinite()) continue;
+        uint32_t rgb = 0;
+        if(withColor)
+        {
+            const auto color = mSparsePointColors.find(point->mnId);
+            if(color == mSparsePointColors.end() || !color->second.count) continue;
+            const PointColor &c = color->second;
+            rgb = (uint32_t(c.r / c.count) << 16) |
+                  (uint32_t(c.g / c.count) << 8) | uint32_t(c.b / c.count);
+        }
+        points.push_back({position, rgb});
+    }
+    if(points.empty())
+    {
+        cerr << "No valid map points to export; check whether SLAM initialized." << endl;
+        return false;
+    }
+
+    std::ofstream out(filename.c_str(), std::ios::out | std::ios::trunc);
+    if(!out)
+    {
+        cerr << "Cannot open PCD output: " << filename << endl;
+        return false;
+    }
+    out << "# .PCD v0.7 - Point Cloud Data file format\n"
+        << "VERSION 0.7\n"
+        << (withColor ? "FIELDS x y z rgb\nSIZE 4 4 4 4\nTYPE F F F F\nCOUNT 1 1 1 1\n"
+                      : "FIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\n")
+        << "WIDTH " << points.size() << "\n"
+        << "HEIGHT 1\n"
+        << "VIEWPOINT 0 0 0 1 0 0 0\n"
+        << "POINTS " << points.size() << "\n"
+        << "DATA ascii\n";
+    out << std::setprecision(9);
+    for(const ExportPoint &point : points)
+    {
+        out << point.position.x() << ' ' << point.position.y() << ' ' << point.position.z();
+        if(withColor)
+        {
+            float packedRgb;
+            std::memcpy(&packedRgb, &point.rgb, sizeof(packedRgb));
+            out << ' ' << packedRgb;
+        }
+        out << '\n';
+    }
+    out.close();
+    if(!out)
+    {
+        cerr << "Failed to write PCD output: " << filename << endl;
+        return false;
+    }
+        cout << "Saved " << points.size() << (withColor ? " colored" : "")
+            << " sparse map points to " << filename << endl;
+    return true;
 }
 
 void System::SaveTrajectoryTUM(const string &filename)

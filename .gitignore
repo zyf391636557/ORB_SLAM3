@@ -88,6 +88,12 @@ Table_TUMVI_rooms/
 .idea/
 my_settings.txt
 
+# Generated RealSense maps, trajectories and converted vocabulary
+*.pcd
+RealSense405_*Trajectory.txt
+Vocabulary/ORBvoc.bin
+Vocabulary/verify_vocabulary_binary
+
 borrar/*
 
 */ExecMean.txt
