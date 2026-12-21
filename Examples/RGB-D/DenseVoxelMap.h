@@ -4,6 +4,7 @@
 #include <opencv2/core.hpp>
 #include <Eigen/Core>
 #include <sophus/se3.hpp>
+#include "PclOutlierFilter.h"
 
 #include <cmath>
 #include <cstdio>
@@ -29,20 +30,39 @@ public:
     size_t Frames() const { return frames_; }
 
     void AddFrame(const cv::Mat &meters, const cv::Mat &bgr,
-                  const std::vector<cv::Point2f> &rays, const Sophus::SE3f &Twc)
+                  const std::vector<cv::Point2f> &rays, const Sophus::SE3f &Twc,
+                  int stride, bool useOutlierFilter, int meanK, float stddev)
     {
-        // The rays correspond to 640x480 pixels sampled at stride 2.
+        // Sample at 4px spacing (~4.8k candidates/frame), filter spatial
+        // outliers, then fuse the remaining points into world-space voxels.
         if(meters.size() != cv::Size(640, 480) || meters.type() != CV_32FC1 ||
            bgr.size() != meters.size() || bgr.type() != CV_8UC3 || rays.size() != 320 * 240)
             return;
-        size_t index = 0;
-        for(int y = 0; y < meters.rows; y += 2)
-            for(int x = 0; x < meters.cols; x += 2)
+        if(stride < 2 || (stride % 2) != 0) return;
+        std::vector<RgbdPoint> candidates;
+        candidates.reserve(static_cast<size_t>((meters.rows + stride - 1) / stride) *
+                   ((meters.cols + stride - 1) / stride));
+        for(int y = 0; y < meters.rows; y += stride)
+            for(int x = 0; x < meters.cols; x += stride)
             {
-                const cv::Point2f &ray = rays[index++];
+                const cv::Point2f &ray = rays[size_t(y / 2) * 320 + x / 2];
                 const float z = meters.at<float>(y, x); // already range filtered, in meters
                 if(z <= 0 || !std::isfinite(z)) continue;
-                const Eigen::Vector3f position = Twc * Eigen::Vector3f(ray.x * z, ray.y * z, z);
+                const cv::Vec3b &pixel = bgr.at<cv::Vec3b>(y, x);
+                candidates.push_back({ray.x * z, ray.y * z, z, pixel[2], pixel[1], pixel[0]});
+            }
+        if(candidates.empty()) return;
+
+        std::vector<RgbdPoint> filtered;
+        if(useOutlierFilter)
+            FilterPclStatisticalOutliers(candidates, filtered, meanK, stddev);
+        else
+            filtered.swap(candidates);
+        if(filtered.empty()) return;
+
+        for(const RgbdPoint &sample : filtered)
+            {
+                const Eigen::Vector3f position = Twc * Eigen::Vector3f(sample.x, sample.y, sample.z);
                 if(!position.allFinite()) continue;
                 const double vx = std::floor(double(position.x()) / voxelSize_);
                 const double vy = std::floor(double(position.y()) / voxelSize_);
@@ -66,9 +86,8 @@ public:
                 }
                 Accumulator &v = it->second;
                 if(v.count == std::numeric_limits<uint32_t>::max()) continue;
-                const cv::Vec3b &pixel = bgr.at<cv::Vec3b>(y, x);
                 v.x += position.x(); v.y += position.y(); v.z += position.z();
-                v.r += pixel[2]; v.g += pixel[1]; v.b += pixel[0];
+                v.r += sample.r; v.g += sample.g; v.b += sample.b;
                 ++v.count;
             }
         ++frames_;

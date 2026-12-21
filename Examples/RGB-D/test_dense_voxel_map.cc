@@ -15,7 +15,7 @@ int main()
     meters.at<float>(2, 2) = 0.0f; // invalid depth must not appear
     bgr.at<cv::Vec3b>(0, 0) = cv::Vec3b(5, 10, 200);
     std::vector<cv::Point2f> rays(320 * 240, cv::Point2f(0, 0));
-    map.AddFrame(meters, bgr, rays, Sophus::SE3f());
+    map.AddFrame(meters, bgr, rays, Sophus::SE3f(), 4, false, 8, 1.0f);
     if(map.Frames() != 1 || map.Size() != 1)
         return 1;
     const std::string path = "/tmp/orb3-dense-voxel-test.pcd";

@@ -168,6 +168,12 @@ public:
     void SetDepthPointCloud(const std::vector<Eigen::Vector3f> &positions,
                             const std::vector<cv::Vec3b> &colors);
 
+    // Update the viewer's safe snapshot of valid sparse map points.
+    void SetSparseMapPointCloud(const std::vector<Eigen::Vector3f> &positions);
+
+    // Collect valid MapPoint positions on the caller thread and publish a safe viewer snapshot.
+    void UpdateViewerSparseMapPointSnapshot();
+
     void SaveTrajectoryEuRoC(const string &filename);
     void SaveKeyFrameTrajectoryEuRoC(const string &filename);
 

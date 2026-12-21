@@ -41,6 +41,9 @@ MESSAGE(${OpenCV_VERSION})
 find_package(Eigen3 3.1.0 REQUIRED)
 find_package(Pangolin REQUIRED)
 find_package(realsense2)
+find_package(PCL 1.7 REQUIRED COMPONENTS common filters)
+include_directories(${PCL_INCLUDE_DIRS})
+add_definitions(${PCL_DEFINITIONS})
 
 include_directories(
 ${PROJECT_SOURCE_DIR}
@@ -156,6 +159,13 @@ if(realsense2_FOUND)
     target_link_libraries(capture_realsense405_sdk ${realsense2_LIBRARY} ${OpenCV_LIBS})
     set_target_properties(capture_realsense405_sdk PROPERTIES
             RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/Examples/Calibration)
+
+    add_executable(capture_realsense405_sdk_auto
+            Examples/Calibration/capture_realsense405_sdk_auto.cc)
+    target_include_directories(capture_realsense405_sdk_auto PRIVATE ${realsense2_INCLUDE_DIR})
+    target_link_libraries(capture_realsense405_sdk_auto ${realsense2_LIBRARY} ${OpenCV_LIBS})
+    set_target_properties(capture_realsense405_sdk_auto PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/Examples/Calibration)
 endif()
 
 add_executable(verify_vocabulary_binary Vocabulary/verify_vocabulary_binary.cc)
@@ -169,16 +179,23 @@ set_target_properties(verify_vocabulary_binary PROPERTIES
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/Examples/RGB-D)
 
 add_executable(test_dense_voxel_map Examples/RGB-D/test_dense_voxel_map.cc)
-target_link_libraries(test_dense_voxel_map ${OpenCV_LIBS})
+target_include_directories(test_dense_voxel_map PRIVATE ${PCL_INCLUDE_DIRS})
+target_link_libraries(test_dense_voxel_map ${OpenCV_LIBS} pcl_rgbd_filter ${PCL_LIBRARIES})
 
 add_executable(rgbd_tum
         Examples/RGB-D/rgbd_tum.cc)
 target_link_libraries(rgbd_tum ${PROJECT_NAME})
 
 if(realsense2_FOUND)
-        add_executable(rgbd_realsense405 Examples/RGB-D/rgbd_realsense405.cc)
-        target_include_directories(rgbd_realsense405 PRIVATE ${realsense2_INCLUDE_DIR})
-        target_link_libraries(rgbd_realsense405 ${PROJECT_NAME} ${realsense2_LIBRARY})
+        add_library(pcl_rgbd_filter STATIC Examples/RGB-D/PclOutlierFilter.cpp)
+        target_include_directories(pcl_rgbd_filter PRIVATE ${PCL_INCLUDE_DIRS})
+        target_link_libraries(pcl_rgbd_filter PUBLIC ${PCL_LIBRARIES})
+        set_target_properties(pcl_rgbd_filter PROPERTIES CXX_STANDARD 14 CXX_STANDARD_REQUIRED YES)
+
+        add_executable(rgbd_realsense405
+                Examples/RGB-D/rgbd_realsense405.cc)
+        target_include_directories(rgbd_realsense405 PRIVATE ${realsense2_INCLUDE_DIR} ${PCL_INCLUDE_DIRS})
+        target_link_libraries(rgbd_realsense405 ${PROJECT_NAME} ${realsense2_LIBRARY} pcl_rgbd_filter ${PCL_LIBRARIES})
 
     add_executable(rgbd_realsense_D435i
             Examples/RGB-D/rgbd_realsense_D435i.cc)

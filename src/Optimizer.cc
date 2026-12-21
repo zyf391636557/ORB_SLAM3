@@ -1206,8 +1206,11 @@ void Optimizer::LocalBundleAdjustment(KeyFrame *pKF, bool* pbStopFlag, Map* pMap
     unsigned long maxKFid = 0;
 
     // DEBUG LBA
-    pCurrentMap->msOptKFs.clear();
-    pCurrentMap->msFixedKFs.clear();
+    {
+        std::lock_guard<std::mutex> lock(pCurrentMap->mMutexMapUpdate);
+        pCurrentMap->msOptKFs.clear();
+        pCurrentMap->msFixedKFs.clear();
+    }
 
     // Set Local KeyFrame vertices
     for(list<KeyFrame*>::iterator lit=lLocalKeyFrames.begin(), lend=lLocalKeyFrames.end(); lit!=lend; lit++)
@@ -1222,7 +1225,10 @@ void Optimizer::LocalBundleAdjustment(KeyFrame *pKF, bool* pbStopFlag, Map* pMap
         if(pKFi->mnId>maxKFid)
             maxKFid=pKFi->mnId;
         // DEBUG LBA
-        pCurrentMap->msOptKFs.insert(pKFi->mnId);
+        {
+            std::lock_guard<std::mutex> lock(pCurrentMap->mMutexMapUpdate);
+            pCurrentMap->msOptKFs.insert(pKFi->mnId);
+        }
     }
     num_OptKF = lLocalKeyFrames.size();
 
@@ -1239,7 +1245,10 @@ void Optimizer::LocalBundleAdjustment(KeyFrame *pKF, bool* pbStopFlag, Map* pMap
         if(pKFi->mnId>maxKFid)
             maxKFid=pKFi->mnId;
         // DEBUG LBA
-        pCurrentMap->msFixedKFs.insert(pKFi->mnId);
+        {
+            std::lock_guard<std::mutex> lock(pCurrentMap->mMutexMapUpdate);
+            pCurrentMap->msFixedKFs.insert(pKFi->mnId);
+        }
     }
 
     // Set MapPoint vertices

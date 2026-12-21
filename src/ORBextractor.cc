@@ -555,8 +555,11 @@ namespace ORB_SLAM3
     vector<cv::KeyPoint> ORBextractor::DistributeOctTree(const vector<cv::KeyPoint>& vToDistributeKeys, const int &minX,
                                                          const int &maxX, const int &minY, const int &maxY, const int &N, const int &level)
     {
+        if(N <= 0 || maxX <= minX || maxY <= minY || vToDistributeKeys.empty())
+            return vector<cv::KeyPoint>();
+
         // Compute how many initial nodes
-        const int nIni = round(static_cast<float>(maxX-minX)/(maxY-minY));
+        const int nIni = std::max(1, cvRound(static_cast<float>(maxX-minX)/(maxY-minY)));
 
         const float hX = static_cast<float>(maxX-minX)/nIni;
 
@@ -582,7 +585,11 @@ namespace ORB_SLAM3
         for(size_t i=0;i<vToDistributeKeys.size();i++)
         {
             const cv::KeyPoint &kp = vToDistributeKeys[i];
-            vpIniNodes[kp.pt.x/hX]->vKeys.push_back(kp);
+            if(kp.pt.x < minX || kp.pt.x >= maxX || kp.pt.y < minY || kp.pt.y >= maxY)
+                continue;
+            const int nodeIndex = std::max(0, std::min(nIni - 1,
+                static_cast<int>((kp.pt.x - minX) / hX)));
+            vpIniNodes[nodeIndex]->vKeys.push_back(kp);
         }
 
         list<ExtractorNode>::iterator lit = lNodes.begin();
@@ -797,8 +804,14 @@ namespace ORB_SLAM3
             const float width = (maxBorderX-minBorderX);
             const float height = (maxBorderY-minBorderY);
 
-            const int nCols = width/W;
-            const int nRows = height/W;
+            if(width <= 0 || height <= 0)
+            {
+                allKeypoints[level].clear();
+                continue;
+            }
+
+            const int nCols = std::max(1, static_cast<int>(width/W));
+            const int nRows = std::max(1, static_cast<int>(height/W));
             const int wCell = ceil(width/nCols);
             const int hCell = ceil(height/nRows);
 
@@ -1092,6 +1105,13 @@ namespace ORB_SLAM3
 
         Mat image = _image.getMat();
         assert(image.type() == CV_8UC1 );
+        if(nlevels <= 0 || nfeatures <= 0 || image.cols <= EDGE_THRESHOLD * 2 ||
+           image.rows <= EDGE_THRESHOLD * 2 || vLappingArea.size() < 2)
+        {
+            _keypoints.clear();
+            _descriptors.release();
+            return 0;
+        }
 
         // Pre-compute the scale pyramid
         ComputePyramid(image);

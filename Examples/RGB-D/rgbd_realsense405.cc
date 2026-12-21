@@ -27,13 +27,24 @@ int main(int argc, char **argv)
         std::cerr << "Usage: " << argv[0]
                   << " ORBvoc.bin RealSense405_SDK.yaml [--max-depth meters]"
                   << " [--min-depth meters] [--no-viewer] [--save-pcd dense.pcd]"
-                  << " [--voxel-size meters] [--integrate-every frames]" << std::endl;
+                  << " [--voxel-size meters] [--integrate-every frames]"
+                  << " [--depth-filter-every frames]"
+                  << " [--cloud-stride pixels] [--outlier-mean-k N]"
+                  << " [--outlier-stddev S] [--no-depth-filters]"
+                  << " [--no-outlier-filter]" << std::endl;
         return 1;
     }
-    float minDepth = 0.10f, maxDepth = 1.0f;
+    float minDepth = 0.01f, maxDepth = 1.0f;
     float voxelSize = 0.005f;
     int integrateEvery = 5;
+    int filterEvery = 1;
+    int depthFilterEvery = 1;
+    int cloudStride = 4;
+    int outlierMeanK = 8;
+    float outlierStddev = 1.0f;
     bool viewer = true;
+    bool depthFilters = true;
+    bool outlierFilter = true;
     std::string pcd;
     try
     {
@@ -46,15 +57,27 @@ int main(int argc, char **argv)
             else if(flag == "--save-pcd" && i + 1 < argc) pcd = argv[++i];
             else if(flag == "--voxel-size" && i + 1 < argc) voxelSize = std::stof(argv[++i]);
             else if(flag == "--integrate-every" && i + 1 < argc) integrateEvery = std::stoi(argv[++i]);
+            else if(flag == "--filter-every" && i + 1 < argc) filterEvery = std::stoi(argv[++i]);
+            else if(flag == "--depth-filter-every" && i + 1 < argc) depthFilterEvery = std::stoi(argv[++i]);
+            else if(flag == "--cloud-stride" && i + 1 < argc) cloudStride = std::stoi(argv[++i]);
+            else if(flag == "--outlier-mean-k" && i + 1 < argc) outlierMeanK = std::stoi(argv[++i]);
+            else if(flag == "--outlier-stddev" && i + 1 < argc) outlierStddev = std::stof(argv[++i]);
+            else if(flag == "--no-depth-filters") depthFilters = false;
+            else if(flag == "--no-outlier-filter") outlierFilter = false;
             else throw std::invalid_argument("Unknown or incomplete option: " + flag);
         }
         if(!std::isfinite(minDepth) || !std::isfinite(maxDepth) ||
            minDepth <= 0 || minDepth >= maxDepth || maxDepth > 6.0f ||
            !std::isfinite(voxelSize) || voxelSize < 0.001f || voxelSize > 0.1f ||
            integrateEvery < 1 || integrateEvery > 300 ||
+           filterEvery < 1 || filterEvery > 30 || depthFilterEvery < 1 || depthFilterEvery > 30 ||
+           cloudStride < 2 || cloudStride > 16 || outlierMeanK < 3 || outlierMeanK > 64 ||
+           !std::isfinite(outlierStddev) || outlierStddev < 0.1f || outlierStddev > 3.0f ||
            (!pcd.empty() && pcd[0] == '-'))
             throw std::invalid_argument("Require 0 < min-depth < max-depth <= 6, "
-                                        "0.001 <= voxel-size <= 0.1, 1 <= integrate-every <= 300");
+                                        "0.001 <= voxel-size <= 0.1, "
+                                        "1 <= integrate-every <= 300, filter intervals 1..30, "
+                                        "cloud-stride 2..16, mean-k 3..64, stddev 0.1..3");
 
         cv::FileStorage settings(argv[2], cv::FileStorage::READ);
         if(!settings.isOpened()) throw std::runtime_error("Cannot open RGB-D camera settings");
@@ -102,14 +125,31 @@ int main(int argc, char **argv)
             std::vector<cv::Point2f> rays;
             cv::undistortPoints(pixels, rays, cameraMatrix, distortion);
         rs2::align align(RS2_STREAM_COLOR);
+        // Persistent instances are required by the temporal filter's history.
+        rs2::spatial_filter spatial;
+        rs2::temporal_filter temporal;
+        rs2::hole_filling_filter holeFilling;
+        spatial.set_option(RS2_OPTION_FILTER_MAGNITUDE, 2.0f);
+        spatial.set_option(RS2_OPTION_FILTER_SMOOTH_ALPHA, 0.5f);
+        spatial.set_option(RS2_OPTION_FILTER_SMOOTH_DELTA, 20.0f);
+        spatial.set_option(RS2_OPTION_HOLES_FILL, 0.0f);
+        temporal.set_option(RS2_OPTION_FILTER_SMOOTH_ALPHA, 0.4f);
+        temporal.set_option(RS2_OPTION_FILTER_SMOOTH_DELTA, 20.0f);
+        temporal.set_option(RS2_OPTION_HOLES_FILL, 3.0f);
+        holeFilling.set_option(RS2_OPTION_HOLES_FILL, 1.0f);
         std::signal(SIGINT, Stop);
         ORB_SLAM3::System slam(argv[1], argv[2], ORB_SLAM3::System::RGBD, viewer);
             DenseVoxelMap dense(voxelSize);
             unsigned long mapId = slam.GetCurrentMapId();
-        std::cout << "RGB-D aligned 640x480; filter [" << minDepth << ", "
+        std::cout << "RGB-D aligned 640x480; distance filter [" << minDepth << ", "
                   << maxDepth << "] m; Ctrl+C to stop. Viewer: Show Points = sparse, "
                   << "Show Depth Cloud = filtered snapshot."
-                  << (pcd.empty() ? "" : " Saving voxel-fused dense PCD on exit.") << std::endl;
+                        << (depthFilters ? " RealSense depth filters: spatial/temporal/hole-fill every " +
+                                                  std::to_string(depthFilterEvery) + " frame(s)."
+                                              : " RealSense depth filters: disabled.")
+                        << (outlierFilter ? " PCL SOR enabled." : " PCL SOR disabled.")
+              << (pcd.empty() ? "" : " Saving PCL-SOR voxel-fused dense PCD on exit.")
+              << std::endl;
         const auto start = std::chrono::steady_clock::now();
         size_t frames = 0;
         while(running)
@@ -120,6 +160,15 @@ int main(int argc, char **argv)
             if(!depth || !color || depth.get_width() != 640 || depth.get_height() != 480 ||
                color.get_width() != 640 || color.get_height() != 480)
                 continue;
+
+            if(depthFilters)
+            {
+                rs2::frame filtered = spatial.process(depth);
+                filtered = temporal.process(filtered);
+                filtered = holeFilling.process(filtered);
+                if(frames % depthFilterEvery == 0)
+                    depth = filtered.as<rs2::depth_frame>();
+            }
 
             cv::Mat bgr(cv::Size(640, 480), CV_8UC3, const_cast<void*>(color.get_data()),
                         color.get_stride_in_bytes());
@@ -142,6 +191,26 @@ int main(int argc, char **argv)
                     ++valid;
                 }
             }
+            if(depthFilters)
+            {
+                cv::Mat filteredMeters;
+                // librealsense filters output Z16; convert with the sensor's
+                // depth unit and then reapply the user's range gate.
+                const cv::Mat filteredZ16(cv::Size(640, 480), CV_16UC1,
+                    const_cast<void*>(depth.get_data()), depth.get_stride_in_bytes());
+                filteredZ16.convertTo(filteredMeters, CV_32F, units);
+                valid = 0;
+                for(int y = 0; y < 480; ++y)
+                {
+                    float *row = filteredMeters.ptr<float>(y);
+                    for(int x = 0; x < 640; ++x)
+                        if(!std::isfinite(row[x]) || row[x] < minDepth || row[x] > maxDepth)
+                            row[x] = 0.0f;
+                        else
+                            ++valid;
+                }
+                meters = filteredMeters;
+            }
             const double timestamp = std::chrono::duration<double>(
                 std::chrono::steady_clock::now() - start).count();
             const Sophus::SE3f Tcw = slam.TrackRGBD(bgr, meters, timestamp);
@@ -152,6 +221,8 @@ int main(int argc, char **argv)
                 mapId = currentMapId;
                 std::cerr << "SLAM map changed; discarded dense cloud from previous map." << std::endl;
             }
+            if(viewer && frames % 3 == 0)
+                slam.UpdateViewerSparseMapPointSnapshot();
             const bool tracked = slam.GetTrackingState() == ORB_SLAM3::Tracking::OK;
             const bool integrate = !pcd.empty() && tracked && frames % integrateEvery == 0;
             if(viewer || integrate)
@@ -161,14 +232,16 @@ int main(int argc, char **argv)
                 if(tracked)
                 {
                     const Sophus::SE3f Twc = Tcw.inverse();
-                    if(integrate) dense.AddFrame(meters, bgr, rays, Twc);
+                    if(integrate)
+                        dense.AddFrame(meters, bgr, rays, Twc, cloudStride,
+                                       outlierFilter, outlierMeanK, outlierStddev);
                     if(viewer)
                     {
                         points.reserve(valid / 16);
                         colors.reserve(valid / 16);
                         // A bounded snapshot, not an accumulated dense map.
-                        for(int y = 0; y < 480; y += 4)
-                            for(int x = 0; x < 640; x += 4)
+                        for(int y = 0; y < 480; y += cloudStride)
+                            for(int x = 0; x < 640; x += cloudStride)
                         {
                             const cv::Point2f ray = rays[size_t(y / 2) * 320 + x / 2];
                             const float z = meters.at<float>(y, x);

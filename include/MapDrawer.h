@@ -44,6 +44,8 @@ public:
     Atlas* mpAtlas;
 
     void DrawMapPoints();
+    void SetSparseMapPointCloud(const std::vector<Eigen::Vector3f> &positions);
+    void DrawSparseMapPointCloud();
     // Display a filtered RGB-D snapshot in world coordinates alongside sparse MapPoints.
     void SetDepthPointCloud(const std::vector<Eigen::Vector3f> &positions,
                             const std::vector<cv::Vec3b> &colors);
@@ -72,6 +74,8 @@ private:
     std::vector<Eigen::Vector3f> mDepthPositions;
     std::vector<cv::Vec3b> mDepthColors;
     std::mutex mMutexDepthCloud;
+    std::vector<Eigen::Vector3f> mSparseSnapshot;
+    std::mutex mMutexSparseSnapshot;
 
     float mfFrameColors[6][3] = {{0.0f, 0.0f, 1.0f},
                                 {0.8f, 0.4f, 1.0f},

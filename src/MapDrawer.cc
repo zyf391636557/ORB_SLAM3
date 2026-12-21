@@ -156,6 +156,23 @@ void MapDrawer::DrawDepthPointCloud()
     glEnd();
 }
 
+void MapDrawer::SetSparseMapPointCloud(const std::vector<Eigen::Vector3f> &positions)
+{
+    std::lock_guard<std::mutex> lock(mMutexSparseSnapshot);
+    mSparseSnapshot = positions;
+}
+
+void MapDrawer::DrawSparseMapPointCloud()
+{
+    std::lock_guard<std::mutex> lock(mMutexSparseSnapshot);
+    glPointSize(mPointSize);
+    glColor3f(0.0f, 0.0f, 0.0f);
+    glBegin(GL_POINTS);
+    for(const Eigen::Vector3f &position : mSparseSnapshot)
+        glVertex3f(position.x(), position.y(), position.z());
+    glEnd();
+}
+
 void MapDrawer::DrawMapPoints()
 {
     Map* pActiveMap = mpAtlas->GetCurrentMap();
@@ -206,14 +223,12 @@ void MapDrawer::DrawKeyFrames(const bool bDrawKF, const bool bDrawGraph, const b
     const float z = w*0.6;
 
     Map* pActiveMap = mpAtlas->GetCurrentMap();
-    // DEBUG LBA
-    std::set<long unsigned int> sOptKFs = pActiveMap->msOptKFs;
-    std::set<long unsigned int> sFixedKFs = pActiveMap->msFixedKFs;
-
     if(!pActiveMap)
         return;
 
+    // DEBUG LBA
     const vector<KeyFrame*> vpKFs = pActiveMap->GetAllKeyFrames();
+    std::lock_guard<std::mutex> mapUpdateLock(pActiveMap->mMutexMapUpdate);
 
     if(bDrawKF)
     {
@@ -238,11 +253,11 @@ void MapDrawer::DrawKeyFrames(const bool bDrawKF, const bool bDrawGraph, const b
                 //cout << "Child KF: " << vpKFs[i]->mnId << endl;
                 glLineWidth(mKeyFrameLineWidth);
                 if (bDrawOptLba) {
-                    if(sOptKFs.find(pKF->mnId) != sOptKFs.end())
+                    if(pActiveMap->msOptKFs.find(pKF->mnId) != pActiveMap->msOptKFs.end())
                     {
                         glColor3f(0.0f,1.0f,0.0f); // Green -> Opt KFs
                     }
-                    else if(sFixedKFs.find(pKF->mnId) != sFixedKFs.end())
+                    else if(pActiveMap->msFixedKFs.find(pKF->mnId) != pActiveMap->msFixedKFs.end())
                     {
                         glColor3f(1.0f,0.0f,0.0f); // Red -> Fixed KFs
                     }

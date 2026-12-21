@@ -639,6 +639,27 @@ void System::SetDepthPointCloud(const std::vector<Eigen::Vector3f> &positions,
         mpMapDrawer->SetDepthPointCloud(positions, colors);
 }
 
+void System::SetSparseMapPointCloud(const std::vector<Eigen::Vector3f> &positions)
+{
+    if(mpViewer && mpMapDrawer)
+        mpMapDrawer->SetSparseMapPointCloud(positions);
+}
+
+void System::UpdateViewerSparseMapPointSnapshot()
+{
+    if(!mpViewer || !mpMapDrawer) return;
+    const std::vector<MapPoint*> mapPoints = mpAtlas->GetAllMapPoints();
+    std::vector<Eigen::Vector3f> positions;
+    positions.reserve(mapPoints.size());
+    for(MapPoint *point : mapPoints)
+    {
+        if(!point || point->isBad()) continue;
+        const Eigen::Vector3f position = point->GetWorldPos();
+        if(position.allFinite()) positions.push_back(position);
+    }
+    mpMapDrawer->SetSparseMapPointCloud(positions);
+}
+
 unsigned long System::GetCurrentMapId()
 {
     return mpAtlas->GetCurrentMap()->GetId();

@@ -1,0 +1,4 @@
+views=28 train=14 heldout=14 baseline=Examples/RGB-D/RealSense405_SDK.yaml.backup
+free_train_rms_px=0.43681833 free_heldout_rms_px=0.44772832 free_heldout_outer15_rms_px=0.68309723
+fixed_train_rms_px=0.48309802 fixed_heldout_rms_px=0.49452456 fixed_heldout_outer15_rms_px=0.77187466
+baseline_heldout_rms_px=0.54429040 baseline_heldout_outer15_rms_px=1.02665688
