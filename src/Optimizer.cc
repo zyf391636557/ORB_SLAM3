@@ -1417,7 +1417,36 @@ void Optimizer::LocalBundleAdjustment(KeyFrame *pKF, bool* pbStopFlag, Map* pMap
             return;
 
     optimizer.initializeOptimization();
-    optimizer.optimize(10);
+
+    // 自适应早停迭代控制: 最少3次，最多12次，相对残差下降小于0.5%时早停
+    const int minIterations = 3;
+    const int maxIterations = 12;
+    const double minRelativeDrop = 0.005; // 0.5%
+
+    double prevChi2 = 1e12;
+    for(int it = 0; it < maxIterations; ++it)
+    {
+        if(pbStopFlag && *pbStopFlag)
+            return;
+
+        optimizer.optimize(1);
+
+        double currentChi2 = 0.0;
+        for(size_t i = 0, iend = vpEdgesMono.size(); i < iend; ++i)
+            currentChi2 += vpEdgesMono[i]->chi2();
+        for(size_t i = 0, iend = vpEdgesBody.size(); i < iend; ++i)
+            currentChi2 += vpEdgesBody[i]->chi2();
+        for(size_t i = 0, iend = vpEdgesStereo.size(); i < iend; ++i)
+            currentChi2 += vpEdgesStereo[i]->chi2();
+
+        if(it >= minIterations)
+        {
+            double relativeDrop = (prevChi2 - currentChi2) / (prevChi2 + 1e-6);
+            if(relativeDrop < minRelativeDrop && relativeDrop >= 0.0)
+                break;
+        }
+        prevChi2 = currentChi2;
+    }
 
     vector<pair<KeyFrame*,MapPoint*> > vToErase;
     vToErase.reserve(vpEdgesMono.size()+vpEdgesBody.size()+vpEdgesStereo.size());
